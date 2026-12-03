@@ -1,0 +1,18 @@
+#!/usr/bin/bash
+
+list_database(){ 
+set -- $1
+count=$#
+
+if [[ "$count" -eq 2 ]]
+then
+  if [[ "$1" == "show" && "$2" == "databases" ]]
+  then
+   ls ./dbms
+ else
+   echo "invalid syntax"
+ fi
+else
+   echo "invalid syntax"
+fi
+}
