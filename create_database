@@ -1,0 +1,30 @@
+#!/usr/bin/bash 
+create_database() {
+
+set -- $1
+count=$#
+
+if [[ $count -gt 3 ]]
+then 
+	echo "There is no space in database name"
+	return
+elif [[ "$1" != "create" || "$2" != "database"  ]]
+then
+    	echo "Invalid syntax"
+    return
+fi
+
+db_name="$3"
+
+if [[ ! $db_name =~ ^[a-zA-Z][A-Za-z0-9_-]*$ ]]; then
+    echo "Invalid database name"
+    return
+fi
+
+if [[ -d "./dbms/$db_name" ]]; then
+    echo "Database already exists"
+else
+    mkdir "./dbms/$db_name"
+    echo "Database created successfully"
+fi
+}
