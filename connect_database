@@ -1,0 +1,26 @@
+#!/usr/bin/bash
+
+
+
+connecting_database() {
+        set -- $1
+        if [[ $# -gt 2 ]]
+        then
+        	echo "The right syntax is: use <database name>"
+        	return 0
+        fi
+        db="$2"
+
+
+    if [ -d "./dbms/$db" ]; then
+       
+         cd "./dbms/$db" 2> /dev/null || { echo "Error opening $db"; return 0; }  
+         echo "Connected to : $db"
+         cd - >> /dev/null
+         return 1
+    else
+        echo "$db doesn't exist"
+        return 0
+    fi
+}
+

@@ -1,0 +1,35 @@
+#!/usr/bin/bash 
+drop_database() {
+    cmd="$1"   
+
+
+    if [[ -z "$cmd" ]]; then
+        echo "Syntax error: no command received"
+        return 1
+    fi
+
+    set -- $cmd
+    action="$1"    # drop
+    keyword="$2"   # database
+    db="$3"        # db name
+
+    if [[ "$action" != "drop" || "$keyword" != "database" || -z "$db" || $# -gt 3 ]]; then
+        echo "Syntax error! Correct syntax: drop database <name>"
+        return 1
+    fi
+
+    if [[ ! -d "./dbms/$db" ]]; then
+        echo "Not Found $db"
+        return 1
+    fi
+
+    read -r -p "Do you want to drop $db (y/n)? " ans
+    ans=${ans,,}
+
+    if [[ "$ans" = y* ]]; then
+        rm -r "./dbms/$db"
+        echo "$db was dropped successfully"
+    else
+        echo "Canceled"
+    fi
+}
