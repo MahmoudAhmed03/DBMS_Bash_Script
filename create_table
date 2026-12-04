@@ -1,0 +1,195 @@
+#!/usr/bin/bash
+
+create_table() {
+
+    cmd_line="$2"
+    col_names=()
+    metadata=()
+
+    # Connect to the selected database
+    cd ./dbms/"$1" || {
+        echo "Database doesn't exist!"
+        return 1
+    }
+
+    # Remove semicolon if it exists at the end
+    cmd_line="${cmd_line%;}"
+
+    # Syntax:
+    # CREATE TABLE <table_name> (
+    #     <column_name> <data_type> <constraint>,
+    #     <column_name> <data_type> <constraint>
+    # );
+
+    # Check parentheses
+    if [[ ! "$cmd_line" =~ \(.*\) ]]; then
+        echo "Error: Missing parentheses!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Check SQL command
+    set -- $cmd_line
+
+    if [[ "$1" != "create" || "$2" != "table" ]]; then
+        echo "Invalid syntax!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Syntax:
+    # CREATE TABLE <table_name> (...)
+
+    table_name="$3"
+
+    # Validate table name
+    if [[ ! "$table_name" =~ ^[a-z][a-z0-9_]*$ ]]; then
+        echo "Invalid table name!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Check if table already exists
+    if [[ -f "$table_name" || -f "$table_name.meta" ]]; then
+        echo "Table already exists!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Syntax:
+    # <column_name> <data_type> <constraint>,
+    # <column_name> <data_type> <constraint>
+
+    # Extract column definitions
+    cols_str="${cmd_line#*\(}"
+    cols_str="${cols_str%\)}"
+
+    IFS=',' read -ra col_defs <<< "$cols_str"
+
+    valid_types=("int" "varchar" "float")
+
+    pk_count=0
+    
+    # Validate columns
+    for col_def in "${col_defs[@]}"; do
+
+        col_def=$(echo "$col_def" | xargs)
+
+        # Syntax:
+        # <column_name> <data_type> [constraints]
+
+        col=""
+        dtype=""
+        constraints=""
+
+        read -r col dtype constraints <<< "$col_def"
+
+        # Validate column name
+        if [[ ! "$col" =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
+            echo "Invalid column name: $col"
+            cd - > /dev/null
+            return 1
+        fi
+
+        # Check duplicate columns
+        for existing_col in "${col_names[@]}"; do
+            if [[ "$existing_col" == "$col" ]]; then
+                echo "Duplicate column: $col"
+                cd - > /dev/null
+                return 1
+            fi
+        done
+
+        # Validate datatype
+        if [[ ! " ${valid_types[*]} " =~ " $dtype " ]]; then
+            echo "Invalid datatype: $dtype"
+            cd - > /dev/null
+            return 1
+        fi
+
+        # Initialize constraints variables
+        ispk=""
+        isunique=""
+        isnotnull=""
+
+        # Convert constraints to lowercase
+        constraints=$(echo "$constraints" | tr '[:upper:]' '[:lower:]')
+
+        # PRIMARY KEY
+        # Syntax:
+        # <column_name> <data_type> PRIMARY KEY
+
+        if [[ "$constraints" == *"primary key"* ]]; then
+
+            ispk="pk"
+            isunique="unique"
+            isnotnull="not_null"
+
+            ((pk_count++))
+
+            constraints="${constraints//primary key/}"
+
+        fi
+
+        # UNIQUE
+        # Syntax:
+        # <column_name> <data_type> UNIQUE
+
+        if [[ "$constraints" == *"unique"* ]]; then
+
+            isunique="unique"
+
+            constraints="${constraints//unique/}"
+
+        fi
+
+        # NOT NULL
+        # Syntax:
+        # <column_name> <data_type> NOT NULL
+
+        if [[ "$constraints" == *"not null"* ]]; then
+
+            isnotnull="not_null"
+
+            constraints="${constraints//not null/}"
+
+        fi
+
+        # Check for invalid constraints
+        constraints=$(echo "$constraints" | xargs)
+
+        if [[ -n "$constraints" ]]; then
+            echo "Invalid constraint in column: $col"
+            cd - > /dev/null
+            return 1
+        fi
+
+        # Store column information
+        col_names+=("$col")
+
+        metadata+=("$col:$dtype:$ispk:$isunique:$isnotnull")
+
+    done
+
+    # Check Primary Key
+    if [[ $pk_count -ne 1 ]]; then
+        echo "You must define exactly ONE primary key!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Create table files
+    touch "$table_name"
+    touch "$table_name.meta"
+
+    # Write metadata
+    printf '%s\n' "${metadata[@]}" > "$table_name.meta"
+
+    # Write header
+    header=$(IFS=:; echo "${col_names[*]}")
+    echo "$header" > "$table_name"
+
+    echo "Table '$table_name' created successfully!"
+
+    cd - > /dev/null
+}
