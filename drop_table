@@ -1,0 +1,65 @@
+#!/usr/bin/bash
+
+drop_table() {
+
+    using_database="$1"
+    cmd_line="$2"
+
+    # Connect to the selected database
+    cd ./dbms/"$using_database" || {
+        echo "Database doesn't exist!"
+        return 1
+    }
+
+    # Remove semicolon if it exists at the end
+    cmd_line="${cmd_line%;}"
+
+    # Syntax:
+    # DROP TABLE <table_name>;
+
+    # Split SQL command
+    set -- $cmd_line
+
+    if [[ $# -ne 3 || "$1" != "drop" || "$2" != "table" ]]; then
+        echo "Invalid syntax!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Get table name
+    table_name="$3"
+
+    # Validate table name
+    if [[ ! "$table_name" =~ ^[a-z][a-z0-9_]*$ ]]; then
+        echo "Invalid table name!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Check if table exists
+    if [[ ! -f "$table_name" || ! -f "$table_name.meta" ]]; then
+        echo "Table not found!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Confirm table deletion
+    read -r -p "Do you want to drop table '$table_name'? (y/n): " ans
+
+    ans=$(echo "$ans" | tr '[:upper:]' '[:lower:]')
+
+    if [[ "$ans" == "y" || "$ans" == "yes" ]]; then
+
+        # Remove table data and metadata files
+        rm -- "$table_name" "$table_name.meta"
+
+        echo "Table dropped successfully!"
+
+    else
+        echo "Drop table cancelled!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    cd - > /dev/null
+}
