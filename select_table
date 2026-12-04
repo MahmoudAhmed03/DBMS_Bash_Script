@@ -1,0 +1,65 @@
+#!/usr/bin/bash
+ 
+declare -a column_indices
+declare -i index=0
+check_table(){
+    if [[  ! -f "./$1" ]]
+    then
+        echo "Table $1 doesn't exist"
+        return 0
+    else
+        return 1
+    fi
+}
+
+select_columns(){
+    index=0
+    column_indices=()
+    if [[ "$1" == "*" ]]
+    then
+        column_indices=($(awk -F: '{print NR}' "$2".meta))
+        return 1
+    fi
+    str=$(echo "$1" | tr -d '[:space:]')
+    IFS=',' read -r -a columns <<< "$str"
+    
+    
+    for col in "${columns[@]}";
+    
+    do 
+        column_indices[$index]=$(awk -F: -v col="$col" '$1 == col {print NR}' "$2".meta)
+        if [[ -z ${column_indices[$index]} ]]
+        then
+            echo "Column $col doesn't exist"
+            return 0
+        fi
+        index+=1
+    done
+    return 1
+    
+
+}
+
+# The syntax is: select (<column1>, <column2>, ... || *) from <table name>
+select_table(){
+
+    cd ./dbms/$1 > /dev/null
+    
+    from_index=$(echo "$2" | awk '{ x = index($0, "from") } END { print x }')
+    if [[ $from_index -eq 0 ]]
+    then
+        echo "The right syntax is: select <columns> from <table name>"
+        cd - > /dev/null
+        return 0
+    fi
+    selected_columns=$(echo "$2" | awk '{ print substr($0,8,index($0,"from")-9) }' )
+    table_name=$(echo "$2" | awk '{ print substr($0,index($0,"from")+5) }' )
+    check_table "$table_name"
+    [[ $? -eq 0 ]] && { cd - > /dev/null; return 0; }
+    select_columns "$selected_columns" "$table_name"
+    [[ $? -eq 0 ]] && { cd - > /dev/null; return 0; }
+    awk -F: -v indices="${column_indices[*]}" 'BEGIN {n = split(indices, idx, " ")} {for (i = 1; i <= n; i++) printf "%s%s", $idx[i], (i == n ? ORS : ":")}' "$table_name" | column -t -s:
+
+
+    cd - > /dev/null
+}
