@@ -8,7 +8,8 @@ source ~/DBMS-Project/create_table
 source ~/DBMS-Project/select_table
 source ~/DBMS-Project/update_table
 source ~/DBMS-Project/drop_table
-source ~/DBMS-Project/insert
+source ~/DBMS-Project/insert_data
+source ~/DBMS-Project/delete
 
 main_menu() {
     echo "----------------------------------"
@@ -96,7 +97,15 @@ main_menu() {
                 then
                     	echo "You must connect to a database first"
                 else
-                    	insert_into "$using_database" "$cmd"
+                    	insert_data "$using_database" "$cmd"
+                fi
+                ;;
+            delete)
+                if [[ -z $using_database ]]
+                then
+                    	echo "You must connect to a database first"
+                else
+                    	delete "$using_database" "$cmd"
                 fi
                 ;;
             exit)

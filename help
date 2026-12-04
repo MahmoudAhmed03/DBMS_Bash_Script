@@ -1,0 +1,77 @@
+#!/usr/bin/bash
+
+show_help() {
+    cat << 'EOF'
+================================================================================
+                          BASH DBMS - COMMAND REFERENCE
+================================================================================
+
+1. DATABASE OPERATIONS
+----------------------
+  create database <db_name>
+      Create a new database.
+      Example: create database company
+
+  show databases
+      List all existing databases.
+
+  use <db_name>
+      Connect to an existing database (required before any table operation).
+      Example: use company
+
+  drop database <db_name>
+      Delete an existing database (asks for confirmation).
+      Example: drop database company
+
+--------------------------------------------------------------------------------
+2. TABLE OPERATIONS (Requires 'use <db_name>' first)
+--------------------------------------------------------------------------------
+  create table <table_name> (<col1> <type> [constraints], ...)
+      Create a new table with columns, data types, and constraints.
+      - Supported data types : int, float, varchar
+      - Supported constraints: primary key (exactly 1 required), unique, not null
+      Example: create table emp (id int primary key, name varchar not null, salary float)
+
+  drop table <table_name>
+      Delete a table and its metadata file (asks for confirmation).
+      Example: drop table emp
+
+--------------------------------------------------------------------------------
+3. DATA MANIPULATION & QUERIES (Requires 'use <db_name>' first)
+--------------------------------------------------------------------------------
+  insert into <table_name> values (<val1>, <val2>, ...)
+      Insert a new row matching the table column order and constraints.
+      Example: insert into emp values (1, ahmed, 5500.5)
+
+  select <col1>, <col2>, ... | * from <table_name> [where <condition>] [order by <col> [asc|desc]]
+      Retrieve rows and columns from a table.
+      Examples:
+        select * from emp
+        select name, salary from emp where salary >= 5000 order by salary desc
+        select * from emp where name = 'ahmed'
+
+  update <table_name> set <col1> = <val1>, <col2> = <val2>, ... where <condition>
+      Update existing rows that match the WHERE condition.
+      - Note: varchar values in SET and WHERE must be enclosed in quotes ('...' or "...").
+      Example: update emp set salary = 6200, name = 'omar' where id = 1
+
+  delete from <table_name> where <condition>
+      Delete rows that match the WHERE condition.
+      Example: delete from emp where salary < 3000
+
+--------------------------------------------------------------------------------
+4. GENERAL COMMANDS & RULES
+--------------------------------------------------------------------------------
+  help                          Display this help menu.
+  exit                          Exit the DBMS program.
+
+  Naming Rules:
+    - Database names : lowercase letters, digits, '_', '-' (must start with a-z)
+    - Table names    : lowercase letters, digits, '_'      (must start with a-z)
+
+  WHERE Clause Operators:
+    - int / float    : =, <>, >, >=, <, <=
+    - varchar        : =  (value must be quoted, e.g., 'ali' or "ali")
+================================================================================
+EOF
+}

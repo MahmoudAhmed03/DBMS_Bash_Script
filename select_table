@@ -1,9 +1,10 @@
 #!/usr/bin/bash
- 
+
 declare -a column_indices
 declare -i index=0
+
 check_table(){
-    if [[  ! -f "./$1" ]]
+    if [[ ! -f "./$1" ]]
     then
         echo "Table $1 doesn't exist"
         return 0
@@ -22,11 +23,9 @@ select_columns(){
     fi
     str=$(echo "$1" | tr -d '[:space:]')
     IFS=',' read -r -a columns <<< "$str"
-    
-    
+
     for col in "${columns[@]}";
-    
-    do 
+    do
         column_indices[$index]=$(awk -F: -v col="$col" '$1 == col {print NR}' "$2".meta)
         if [[ -z ${column_indices[$index]} ]]
         then
@@ -36,29 +35,158 @@ select_columns(){
         index+=1
     done
     return 1
-    
-
 }
 
-# The syntax is: select (<column1>, <column2>, ... || *) from <table name>
-select_table(){
-
-    cd ./dbms/$1 > /dev/null
-    from_index=$(echo "$2" | awk '{ x = index($0, "from") } END { print x }')
-    if [[ $from_index -eq 0 ]]
+check_where(){
+    local where_re='^[[:space:]]*([a-z_][a-z0-9_]*)[[:space:]]*(<=|>=|<>|<|>|=)[[:space:]]*(.+)$'
+    if [[ ! "$1" =~ $where_re ]]
     then
-        echo "The right syntax is: select <columns> from <table name>"
+        echo "Syntax Error: Invalid WHERE condition '$1'"
+        return 0
+    fi
+
+    w_col="${BASH_REMATCH[1]}"
+    w_op="${BASH_REMATCH[2]}"
+    local raw_val="${BASH_REMATCH[3]}"
+    raw_val="${raw_val%"${raw_val##*[![:space:]]}"}"
+
+    read -r w_idx w_type < <(awk -F: -v col="$w_col" '$1 == col {print NR, $2; exit}' "$2".meta)
+    if [[ -z "$w_idx" ]]
+    then
+        echo "Column $w_col doesn't exist"
+        return 0
+    fi
+
+    local int_re='^-?[0-9]+$'
+    local float_re='^-?[0-9]+(\.[0-9]+)?$'
+    local varchar_re='^("[^"]*"|'\''[^'\'']*'\'')$'
+    w_val="$raw_val"
+
+    if [[ "$w_type" == "int" && ! "$raw_val" =~ $int_re ]] || \
+       [[ "$w_type" == "float" && ! "$raw_val" =~ $float_re ]]
+    then
+        echo "Invalid value '$raw_val' for column $w_col ($w_type)"
+        return 0
+    elif [[ "$w_type" == "varchar" ]]
+    then
+        if [[ "$w_op" != "=" ]]
+        then
+            echo "Operator '$w_op' is not supported for varchar column $w_col"
+            return 0
+        fi
+        if [[ ! "$raw_val" =~ $varchar_re ]]
+        then
+            echo "Varchar value for column $w_col must be enclosed in quotes"
+            return 0
+        fi
+        w_val="${raw_val:1:${#raw_val}-2}"
+    fi
+
+    return 1
+}
+
+# The syntax is: select (<column1>, <column2>, ... || *) from <table name> [where <condition>] [order by <column> [asc|desc]]
+select_table(){
+    cd ./dbms/$1 > /dev/null
+
+    local query="$2"
+    local ident='[a-z_][a-z0-9_]*'
+    local where_part=""
+    local order_col=""
+    local order_dir="asc"
+
+    # Extract optional ORDER BY clause from the end
+    local order_re='^(.*)[[:space:]]+order[[:space:]]+by[[:space:]]+('"${ident}"')([[:space:]]+(asc|desc))?[[:space:]]*$'
+    if [[ "$query" =~ $order_re ]]
+    then
+        query="${BASH_REMATCH[1]}"
+        order_col="${BASH_REMATCH[2]}"
+        [[ -n "${BASH_REMATCH[4]}" ]] && order_dir="${BASH_REMATCH[4]}"
+    fi
+
+    # Extract optional WHERE clause
+    local where_split_re='^(.*)[[:space:]]+where[[:space:]]+([^[:space:]].*)$'
+    if [[ "$query" =~ $where_split_re ]]
+    then
+        query="${BASH_REMATCH[1]}"
+        where_part="${BASH_REMATCH[2]}"
+    fi
+
+    # Validate core SELECT <columns> FROM <table name>
+    local select_re='^[[:space:]]*select[[:space:]]+(\*|'"${ident}"'([[:space:]]*,[[:space:]]*'"${ident}"')*)[[:space:]]+from[[:space:]]+('"${ident}"')[[:space:]]*$'
+    if [[ ! "$query" =~ $select_re ]]
+    then
+        echo "The right syntax is: select <columns> from <table name> [where <condition>] [order by <column> [asc|desc]]"
         cd - > /dev/null
         return 0
     fi
-    selected_columns=$(echo "$2" | awk '{ print substr($0,8,index($0,"from")-9) }' )
-    table_name=$(echo "$2" | awk '{ print substr($0,index($0,"from")+5) }' )
+
+    selected_columns="${BASH_REMATCH[1]}"
+    table_name="${BASH_REMATCH[3]}"
+
     check_table "$table_name"
     [[ $? -eq 0 ]] && { cd - > /dev/null; return 0; }
+
     select_columns "$selected_columns" "$table_name"
     [[ $? -eq 0 ]] && { cd - > /dev/null; return 0; }
-    awk -F: -v indices="${column_indices[*]}" 'BEGIN {n = split(indices, idx, " ")} {for (i = 1; i <= n; i++) printf "%s%s", $idx[i], (i == n ? ORS : ":")}' "$table_name" | column -t -s:
 
+    local w_col="" w_op="" w_idx="" w_type="" w_val=""
+    if [[ -n "$where_part" ]]
+    then
+        check_where "$where_part" "$table_name"
+        [[ $? -eq 0 ]] && { cd - > /dev/null; return 0; }
+    fi
+
+    local sort_cmd=(cat)
+    if [[ -n "$order_col" ]]
+    then
+        read -r o_idx o_type < <(awk -F: -v col="$order_col" '$1 == col {print NR, $2; exit}' "$table_name".meta)
+        if [[ -z "$o_idx" ]]
+        then
+            echo "Column $order_col doesn't exist"
+            cd - > /dev/null
+            return 0
+        fi
+        sort_cmd=(sort -t ':' -k "${o_idx},${o_idx}")
+        [[ "$o_type" == "int" || "$o_type" == "float" ]] && sort_cmd+=(-g)
+        [[ "$order_dir" == "desc" ]] && sort_cmd+=(-r)
+    fi
+
+    {
+        # Always print row 1 (the table header) first before sorting
+        awk -F: -v indices="${column_indices[*]}" '
+        BEGIN {n = split(indices, idx, " ")}
+        NR == 1 {
+            for (i = 1; i <= n; i++) printf "%s%s", $idx[i], (i == n ? ORS : ":")
+            exit
+        }' "$table_name"
+
+        # Filter and sort only data rows (NR > 1), then project selected columns
+        awk -F: -v has_where="${#where_part}" -v w_idx="$w_idx" -v w_op="$w_op" -v w_val="$w_val" -v w_type="$w_type" '
+        NR > 1 && NF > 0 {
+            if (has_where == 0) { print $0; next }
+            matched = 0
+            if (w_type == "varchar") {
+                if ($w_idx == w_val) matched = 1
+            } else {
+                a = $w_idx + 0
+                b = w_val + 0
+                if      (w_op == "="  && a == b) matched = 1
+                else if (w_op == "<>" && a != b) matched = 1
+                else if (w_op == ">"  && a >  b) matched = 1
+                else if (w_op == ">=" && a >= b) matched = 1
+                else if (w_op == "<"  && a <  b) matched = 1
+                else if (w_op == "<=" && a <= b) matched = 1
+            }
+            if (matched) print $0
+        }' "$table_name" \
+        | "${sort_cmd[@]}" \
+        | awk -F: -v indices="${column_indices[*]}" '
+        BEGIN {n = split(indices, idx, " ")}
+        {
+            for (i = 1; i <= n; i++) printf "%s%s", $idx[i], (i == n ? ORS : ":")
+        }'
+    } | column -t -s:
 
     cd - > /dev/null
 }
