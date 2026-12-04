@@ -44,7 +44,6 @@ select_columns(){
 select_table(){
 
     cd ./dbms/$1 > /dev/null
-    
     from_index=$(echo "$2" | awk '{ x = index($0, "from") } END { print x }')
     if [[ $from_index -eq 0 ]]
     then

@@ -4,16 +4,19 @@ source ~/DBMS-Project/connect_database
 source ~/DBMS-Project/drop_database
 source ~/DBMS-Project/create_database
 source ~/DBMS-Project/list_database
-source ~/DBMS-Project/create_table.sh
+source ~/DBMS-Project/create_table
 source ~/DBMS-Project/select_table
+source ~/DBMS-Project/update_table
+source ~/DBMS-Project/drop_table
+source ~/DBMS-Project/insert
 
 main_menu() {
+    echo "----------------------------------"
+    echo "          Main queries            "
+    echo "----------------------------------"
 
     using_database=""
     while true; do
-        echo "----------------------------------"
-        echo "          Main queries            "
-        echo "----------------------------------"
         echo "Enter SQL command: "
         read -r cmd
         
@@ -55,7 +58,22 @@ main_menu() {
                 fi
                 ;;
             drop)
-                drop_database "$cmd"
+                case $2 in
+                    database)
+                        drop_database "$cmd"
+                        ;;
+                    table)
+                        if [[ -z $using_database ]]
+                        then
+                            echo "You must connect to a database first"
+                        else
+                            drop_table "$using_database" "$cmd"
+                        fi
+                        ;;
+                    *)
+                        echo "Invalid syntax"
+                        ;;
+                esac
                 ;;
             select)
                 if [[ -z $using_database ]]
@@ -63,6 +81,22 @@ main_menu() {
                 	echo "You must connect to a database first"
                 else
                 	select_table "$using_database" "$cmd"
+                fi
+                ;;
+            update)
+                if [[ -z $using_database ]]
+                then
+                	echo "You must connect to a database first"
+                else
+                	update_table "$using_database" "$cmd"
+                fi
+                ;;
+            insert)
+                if [[ -z $using_database ]]
+                then
+                    	echo "You must connect to a database first"
+                else
+                    	insert_into "$using_database" "$cmd"
                 fi
                 ;;
             exit)
