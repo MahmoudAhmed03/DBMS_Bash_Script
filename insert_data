@@ -1,5 +1,21 @@
 #!/usr/bin/bash
 
+# INSERT SYNTAX:
+#
+# Insert a single row:
+# INSERT INTO table_name VALUES (value1, value2, value3);
+#
+# Insert multiple rows:
+# INSERT INTO table_name VALUES (value1, value2, value3), (value4, value5, value6);
+#
+# Example:
+# INSERT INTO employees VALUES (1, Ahmed, 5000);
+#
+# Multiple rows example:
+# INSERT INTO employees VALUES (1, Ahmed, 5000), (2, Mohamed, 7000);
+#
+
+
 insert_data() {
 
     using_database="$1"
@@ -39,22 +55,21 @@ insert_data() {
         return 1
     fi
 
-    # Extract values
-    values_str="${cmd_line#*\(}"
-    values_str="${values_str%\)}"
-
-    if [[ "$values_str" == "$cmd_line" ]]; then
+    # Check VALUES keyword and parentheses
+    if [[ ! "$cmd_line" =~ values[[:space:]]*\(.*\)$ ]]; then
         echo "Invalid VALUES syntax!"
         cd - > /dev/null
         return 1
     fi
 
-    IFS=',' read -ra values <<< "$values_str"
+    # Extract values
+    values_str="${cmd_line#*\(}"
+    values_str="${values_str%\)}"
 
-    # Remove spaces from values
-    for i in "${!values[@]}"; do
-        values[$i]=$(echo "${values[$i]}" | xargs)
-    done
+    # Split rows
+    rows_str=$(printf '%s' "$values_str" | tr '\n' ' ' | sed 's/),[[:space:]]*(/)\n(/g')
+
+    mapfile -t rows <<< "$rows_str"
 
     # Read metadata
     cols=()
@@ -73,14 +88,7 @@ insert_data() {
 
     done < "$table_name.meta"
 
-    # Check number of values
-    if [[ ${#values[@]} -ne ${#cols[@]} ]]; then
-        echo "Error: Expected ${#cols[@]} values, got ${#values[@]}"
-        cd - > /dev/null
-        return 1
-    fi
-
-    # Validate values
+    # Validate values datatype
     check_type() {
 
         local type="$1"
@@ -107,66 +115,129 @@ insert_data() {
         esac
     }
 
-    # Check constraints and datatypes
-    for i in "${!values[@]}"; do
+    # Store validated rows
+    new_rows=()
 
-        val="${values[$i]}"
+    # Validate each row
+    row_number=0
 
-        # NOT NULL
-        if [[ "${notnulls[$i]}" == "not_null" && -z "$val" ]]; then
-            echo "Error: Column '${cols[$i]}' cannot be NULL!"
+    for row in "${rows[@]}"; do
+
+        ((row_number++))
+
+        # Remove parentheses
+        row="${row#\(}"
+        row="${row%\)}"
+
+        # Extract values from current row
+        IFS=',' read -ra values <<< "$row"
+
+        # Remove spaces from values
+        for i in "${!values[@]}"; do
+            values[$i]=$(echo "${values[$i]}" | xargs)
+        done
+
+        # Check number of values
+        if [[ ${#values[@]} -ne ${#cols[@]} ]]; then
+
+            echo "Error in Row $row_number:"
+            echo "Expected ${#cols[@]} values, but got ${#values[@]}!"
+
             cd - > /dev/null
             return 1
         fi
 
-        # PRIMARY KEY
-        if [[ "${pks[$i]}" == "pk" && -z "$val" ]]; then
-            echo "Error: Primary key '${cols[$i]}' cannot be NULL!"
-            cd - > /dev/null
-            return 1
-        fi
+        # Check constraints and datatypes
+        for i in "${!values[@]}"; do
 
-        # UNIQUE and PRIMARY KEY
-        if [[ "${uniques[$i]}" == "unique" || "${pks[$i]}" == "pk" ]]; then
+            val="${values[$i]}"
 
-            if [[ -n "$val" ]]; then
+            # NOT NULL
+            if [[ "${notnulls[$i]}" == "not_null" && -z "$val" ]]; then
 
-                col_index=$((i + 1))
+                echo "Error in Row $row_number:"
+                echo "Column '${cols[$i]}' cannot be NULL (NOT NULL constraint)!"
 
-                if awk -F: -v idx="$col_index" -v val="$val" \
-                    'NR > 1 && $idx == val { found=1; exit }
-                     END { exit !found }' "$table_name"; then
+                cd - > /dev/null
+                return 1
+            fi
 
-                    echo "Error: Value '$val' already exists in column '${cols[$i]}'!"
-                    cd - > /dev/null
-                    return 1
+            # PRIMARY KEY
+            if [[ "${pks[$i]}" == "pk" && -z "$val" ]]; then
+
+                echo "Error in Row $row_number:"
+                echo "Column '${cols[$i]}' cannot be NULL (PRIMARY KEY constraint)!"
+
+                cd - > /dev/null
+                return 1
+            fi
+
+            # UNIQUE and PRIMARY KEY
+            if [[ "${uniques[$i]}" == "unique" || "${pks[$i]}" == "pk" ]]; then
+
+                if [[ -n "$val" ]]; then
+
+                    col_index=$((i + 1))
+
+                    # Check existing records
+                    if awk -F: -v idx="$col_index" -v val="$val" \
+                        'NR > 1 && $idx == val { found=1; exit }
+                         END { exit !found }' "$table_name"; then
+
+                        echo "Error in Row $row_number:"
+                        echo "Duplicate value '$val' violates UNIQUE constraint on column '${cols[$i]}'!"
+
+                        cd - > /dev/null
+                        return 1
+                    fi
+
+                    # Check previously validated rows
+                    for existing_row in "${new_rows[@]}"; do
+
+                        IFS=: read -ra existing_values <<< "$existing_row"
+
+                        if [[ "${existing_values[$i]}" == "$val" ]]; then
+
+                            echo "Error in Row $row_number:"
+                            echo "Duplicate value '$val' violates UNIQUE constraint on column '${cols[$i]}'!"
+
+                            cd - > /dev/null
+                            return 1
+                        fi
+
+                    done
 
                 fi
 
             fi
 
-        fi
+            # Datatype
+            if [[ -n "$val" ]]; then
 
-        # Datatype
-        if [[ -n "$val" ]]; then
+                if ! check_type "${types[$i]}" "$val"; then
 
-            if ! check_type "${types[$i]}" "$val"; then
-                echo "Datatype error: '$val' is not ${types[$i]}!"
-                cd - > /dev/null
-                return 1
+                    echo "Error in Row $row_number:"
+                    echo "Invalid datatype for column '${cols[$i]}'."
+                    echo "Expected: ${types[$i]}, Got: '$val'"
+
+                    cd - > /dev/null
+                    return 1
+                fi
+
             fi
 
-        fi
+        done
+
+        # Store current validated row
+        new_row=$(IFS=:; echo "${values[*]}")
+        new_rows+=("$new_row")
 
     done
 
-    # Create new row
-    new_row=$(IFS=:; echo "${values[*]}")
+    # Insert all rows
+    printf '%s\n' "${new_rows[@]}" >> "$table_name"
 
-    # Insert row
-    echo "$new_row" >> "$table_name"
-
-    echo "Row inserted successfully!"
+    echo "${#new_rows[@]} rows inserted successfully!"
 
     cd - > /dev/null
 }
