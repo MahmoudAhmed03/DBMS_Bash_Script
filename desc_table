@@ -1,0 +1,86 @@
+#!/usr/bin/bash
+
+
+# DESC TABLE SYNTAX:
+#
+# Display table structure and metadata:
+# DESC table_name;
+#
+# Example:
+# DESC employees;
+
+
+describe_table() {
+
+    using_database="$1"
+    cmd_line="$2"
+
+    # Connect to the selected database
+    cd "./dbms/$using_database" || {
+        echo "Database doesn't exist!"
+        return 1
+    }
+
+    # Remove semicolon if it exists
+    cmd_line="${cmd_line%;}"
+
+    # Check SQL syntax
+    if [[ ! "$cmd_line" =~ ^desc[[:space:]]+ ]]; then
+        echo "Invalid DESC syntax!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Extract table name
+    set -- $cmd_line
+    table_name="$2"
+
+    # Validate table name
+    if [[ ! "$table_name" =~ ^[a-z][a-z0-9_]*$ ]]; then
+        echo "Invalid table name!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Check if table exists
+    if [[ ! -f "$table_name" || ! -f "$table_name.meta" ]]; then
+        echo "Table '$table_name' does not exist!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    echo "Table: $table_name"
+    echo "------------------------------------------------"
+
+    # Read table header
+    header=$(head -n 1 "$table_name")
+
+    echo "Columns Header:"
+    echo "$header"
+    echo "------------------------------------------------"
+
+    # Display metadata
+    printf "%-15s %-15s %-15s\n" "COLUMN" "DATA TYPE" "CONSTRAINTS"
+    echo "------------------------------------------------"
+
+    while IFS=: read -r col dtype pk unique notnull; do
+
+        constraints=""
+
+        [[ "$pk" == "pk" ]] && constraints+="PRIMARY KEY "
+        [[ "$unique" == "unique" ]] && constraints+="UNIQUE "
+        [[ "$notnull" == "not_null" ]] && constraints+="NOT NULL "
+
+        if [[ -z "$constraints" ]]; then
+            constraints="NONE"
+        fi
+
+        printf "%-15s %-15s %-15s\n" \
+            "$col" "$dtype" "$constraints"
+
+    done < "$table_name.meta"
+
+    echo "------------------------------------------------"
+
+    cd - > /dev/null
+}

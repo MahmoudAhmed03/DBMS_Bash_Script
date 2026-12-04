@@ -1,0 +1,61 @@
+#!/usr/bin/bash
+
+# LIST TABLES SYNTAX:
+#
+# List all tables in the currently connected database:
+# LIST TABLES;
+
+list_tables() {
+
+    using_database="$1"
+    cmd_line="$2"
+
+    # Connect to the selected database
+    cd "./dbms/$using_database" || {
+        echo "Database doesn't exist!"
+        return 1
+    }
+
+    # Remove semicolon if it exists
+    cmd_line="${cmd_line%;}"
+
+    # Check SQL syntax
+    if [[ ! "$cmd_line" =~ ^list[[:space:]]+tables$ ]]; then
+        echo "Invalid LIST DATABASE syntax!"
+        cd - > /dev/null
+        return 1
+    fi
+
+    echo "Tables in database '$using_database':"
+    echo "--------------------------------"
+
+    tables=()
+
+    # Get all metadata files
+    for file in *.meta; do
+
+        # Check if metadata files exist
+        [[ -f "$file" ]] || continue
+
+        table_name="${file%.meta}"
+
+        # Check if the corresponding table file exists
+        if [[ -f "$table_name" ]]; then
+            tables+=("$table_name")
+        fi
+
+    done
+
+    if [[ ${#tables[@]} -eq 0 ]]; then
+        echo "No tables found!"
+    else
+        for table in "${tables[@]}"; do
+            echo "$table"
+        done
+    fi
+
+    echo "--------------------------------"
+    echo "Total tables: ${#tables[@]}"
+
+    cd - > /dev/null
+}
