@@ -1,144 +1,172 @@
 #!/usr/bin/bash
 
 insert_data() {
-mode="$1"
-cmd="$2"
 
-    if [[ "$mode" = "sql" ]]; then
-        
-        cmd=$(echo "$cmd" | tr '[:upper:]' '[:lower:]')
+    using_database="$1"
+    cmd_line="$2"
 
-        if [[ ! "$cmd" =~ ^insert\ into\ .* ]]; then
-            echo "Invalid INSERT syntax!"
-            return 1
-        fi
+    # Connect to the selected database
+    cd "./dbms/$using_database" || {
+        echo "Database doesn't exist!"
+        return 1
+    }
 
-        table_name=$(echo "$cmd" | awk '{print $3}')
+    # Remove semicolon if it exists at the end
+    cmd_line="${cmd_line%;}"
 
-        if [[ ! -f "$table_name" ]]; then
-            echo "Table '$table_name' does not exist!"
-            return 1
-        fi
-        
-        values_str="${cmd#*\(}"
-        values_str="${values_str%\)}"
+    # Check SQL syntax
+    if [[ ! "$cmd_line" =~ ^insert[[:space:]]+into[[:space:]]+ ]]; then
+        echo "Invalid INSERT syntax!"
+        cd - > /dev/null
+        return 1
+    fi
 
-        IFS=',' read -ra values <<< "$values_str"
-        for i in "${!values[@]}"; do
-            values[$i]=$(echo "${values[$i]}" | xargs)
-        done
+    # Extract table name
+    set -- $cmd_line
+    table_name="$3"
 
-        cols=()
-        types=()
-        pk_index=-1
-        idx=0
-        while IFS=':' read -r c t pk; do
-            cols+=("$c")
-            types+=("$t")
-            [[ "$pk" == "pk" ]] && pk_index=$idx
-            ((idx++))
-        done < "$table_name.meta"
+    # Validate table name
+    if [[ ! "$table_name" =~ ^[a-z][a-z0-9_]*$ ]]; then
+        echo "Invalid table name!"
+        cd - > /dev/null
+        return 1
+    fi
 
-        if [[ ${#values[@]} -ne ${#cols[@]} ]]; then
-            echo "Error: Expected ${#cols[@]} values, got ${#values[@]}"
-            return 1
-        fi
-
-        if [[ $pk_index -ge 0 ]]; then
-            pk_val="${values[$pk_index]}"
-            if grep -q "^$pk_val:" "$table_name"; then
-                echo "Error: PK '$pk_val' already exists!"
-                return 1
-            fi
-        fi
-
-        check_type() {
-            local type="$1"
-            local val="$2"
-            case $type in
-                int) [[ "$val" =~ ^[0-9]+$ ]] ;;
-                float) [[ "$val" =~ ^[0-9]+\.[0-9]+$ ]] ;;
-                varchar) [[ "$val" =~ ^[a-zA-Z]+$ ]] ;;
-                *) return 1 ;;
-            esac
-        }
-
-        for i in "${!values[@]}"; do
-            if ! check_type "${types[$i]}" "${values[$i]}"; then
-                echo "Datatype error: '${values[$i]}' is not ${types[$i]}"
-                return 1
-            fi
-        done
-
-        new_row=$(IFS=':'; echo "${values[*]}")
-        echo "$new_row" >> "$table_name"
-        echo "Row inserted successfully"
-        return
-#########################MAIN MENU#################################
-else
-    echo "----- Insert Into Table (Menu Mode) -----"
-
-    read -p "Enter table name: " table_name
-    table_name=$(echo "$table_name" | xargs)
-
-    if [[ ! -f "$table_name" ]]; then
+    # Check if table exists
+    if [[ ! -f "$table_name" || ! -f "$table_name.meta" ]]; then
         echo "Table '$table_name' does not exist!"
+        cd - > /dev/null
         return 1
     fi
 
-    if [[ ! -f "$table_name.meta" ]]; then
-        echo "Metadata file missing!"
+    # Extract values
+    values_str="${cmd_line#*\(}"
+    values_str="${values_str%\)}"
+
+    if [[ "$values_str" == "$cmd_line" ]]; then
+        echo "Invalid VALUES syntax!"
+        cd - > /dev/null
         return 1
     fi
 
-    cols=()
-    types=()
-    pk_index=-1
-    idx=0
-    while IFS=':' read -r c t pk; do
-        cols+=("$c")
-        types+=("$t")
-        if [[ "$pk" == "pk" ]]; then
-            pk_index=$idx
-        fi
-        ((idx++))
-    done < "$table_name.meta"
+    IFS=',' read -ra values <<< "$values_str"
 
-    values=()
-
-    for i in "${!cols[@]}"; do
-        while true; do
-            read -p "Enter value for column '${cols[$i]}' (${types[$i]}): " val
-            val=$(echo "$val" | xargs)
-
-            case "${types[$i]}" in
-                int)
-                    [[ "$val" =~ ^[0-9]+$ ]] || { echo "Invalid int!"; continue; }
-                    ;;
-                float)
-                    [[ "$val" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "Invalid float!"; continue; }
-                    ;;
-                varchar)
-                    [[ "$val" =~ ^[a-zA-Z]+$ ]] || { echo "Invalid char!"; continue; }
-                    ;;
-            esac
-
-            if [[ $i -eq $pk_index ]]; then
-                if grep -q "^$val:" "$table_name"; then
-                    echo "Primary key '$val' already exists!"
-                    continue
-                fi
-            fi
-
-            values+=("$val")
-            break
-        done
+    # Remove spaces from values
+    for i in "${!values[@]}"; do
+        values[$i]=$(echo "${values[$i]}" | xargs)
     done
 
-    new_row=$(IFS=':'; echo "${values[*]}")
+    # Read metadata
+    cols=()
+    types=()
+    pks=()
+    uniques=()
+    notnulls=()
+
+    while IFS=: read -r col dtype pk unique notnull; do
+
+        cols+=("$col")
+        types+=("$dtype")
+        pks+=("$pk")
+        uniques+=("$unique")
+        notnulls+=("$notnull")
+
+    done < "$table_name.meta"
+
+    # Check number of values
+    if [[ ${#values[@]} -ne ${#cols[@]} ]]; then
+        echo "Error: Expected ${#cols[@]} values, got ${#values[@]}"
+        cd - > /dev/null
+        return 1
+    fi
+
+    # Validate values
+    check_type() {
+
+        local type="$1"
+        local val="$2"
+
+        case "$type" in
+
+            int)
+                [[ "$val" =~ ^[0-9]+$ ]]
+                ;;
+
+            float)
+                [[ "$val" =~ ^[0-9]+(\.[0-9]+)?$ ]]
+                ;;
+
+            varchar)
+                [[ -n "$val" ]]
+                ;;
+
+            *)
+                return 1
+                ;;
+
+        esac
+    }
+
+    # Check constraints and datatypes
+    for i in "${!values[@]}"; do
+
+        val="${values[$i]}"
+
+        # NOT NULL
+        if [[ "${notnulls[$i]}" == "not_null" && -z "$val" ]]; then
+            echo "Error: Column '${cols[$i]}' cannot be NULL!"
+            cd - > /dev/null
+            return 1
+        fi
+
+        # PRIMARY KEY
+        if [[ "${pks[$i]}" == "pk" && -z "$val" ]]; then
+            echo "Error: Primary key '${cols[$i]}' cannot be NULL!"
+            cd - > /dev/null
+            return 1
+        fi
+
+        # UNIQUE and PRIMARY KEY
+        if [[ "${uniques[$i]}" == "unique" || "${pks[$i]}" == "pk" ]]; then
+
+            if [[ -n "$val" ]]; then
+
+                col_index=$((i + 1))
+
+                if awk -F: -v idx="$col_index" -v val="$val" \
+                    'NR > 1 && $idx == val { found=1; exit }
+                     END { exit !found }' "$table_name"; then
+
+                    echo "Error: Value '$val' already exists in column '${cols[$i]}'!"
+                    cd - > /dev/null
+                    return 1
+
+                fi
+
+            fi
+
+        fi
+
+        # Datatype
+        if [[ -n "$val" ]]; then
+
+            if ! check_type "${types[$i]}" "$val"; then
+                echo "Datatype error: '$val' is not ${types[$i]}!"
+                cd - > /dev/null
+                return 1
+            fi
+
+        fi
+
+    done
+
+    # Create new row
+    new_row=$(IFS=:; echo "${values[*]}")
+
+    # Insert row
     echo "$new_row" >> "$table_name"
-    echo "Row inserted successfully into $table_name"
-fi   
-    
-    
+
+    echo "Row inserted successfully!"
+
+    cd - > /dev/null
 }
