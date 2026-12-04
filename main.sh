@@ -10,6 +10,8 @@ source ~/DBMS-Project/update_table
 source ~/DBMS-Project/drop_table
 source ~/DBMS-Project/insert_data
 source ~/DBMS-Project/delete
+source ~/DBMS-Project/list_tables
+source ~/DBMS-Project/desc_table
 
 main_menu() {
     echo "----------------------------------"
@@ -106,6 +108,22 @@ main_menu() {
                     	echo "You must connect to a database first"
                 else
                     	delete "$using_database" "$cmd"
+                fi
+                ;;
+            list)
+                if [[ -z $using_database ]]
+                then
+                    	echo "You must connect to a database first"
+                else
+                    	list_tables "$using_database" "$cmd"
+                fi
+                ;;
+            desc)
+                if [[ -z $using_database ]]
+                then
+                    	echo "You must connect to a database first"
+                else
+                    	describe_table "$using_database" "$cmd"
                 fi
                 ;;
             exit)
