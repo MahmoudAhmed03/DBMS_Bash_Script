@@ -4,11 +4,13 @@ source ~/DBMS-Project/connect_database
 source ~/DBMS-Project/drop_database
 source ~/DBMS-Project/create_database
 source ~/DBMS-Project/list_database
+source ~/DBMS-Project/create_table.sh
+source ~/DBMS-Project/select_table
 
 main_menu() {
 
+    using_database=""
     while true; do
-    	using_database=''
         echo "----------------------------------"
         echo "          Main queries            "
         echo "----------------------------------"
@@ -21,7 +23,22 @@ main_menu() {
 
         case $1 in
             create)
-                create_database "$cmd"
+                case $2 in
+                    database)
+                        create_database "$cmd"
+                        ;;
+                    table)
+                        if [[ -z $using_database ]]
+                        then
+                            echo "You must connect to a database first"
+                        else
+                            create_table "$using_database" "$cmd"
+                        fi
+                        ;;
+                    *)
+                        echo "Invalid syntax"
+                        ;;
+                esac
                 ;;
             show)
                 list_database "$cmd"
@@ -39,6 +56,14 @@ main_menu() {
                 ;;
             drop)
                 drop_database "$cmd"
+                ;;
+            select)
+                if [[ -z $using_database ]]
+                then
+                	echo "You must connect to a database first"
+                else
+                	select_table "$using_database" "$cmd"
+                fi
                 ;;
             exit)
                 break
