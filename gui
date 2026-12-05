@@ -1,0 +1,59 @@
+#!/usr/bin/bash
+# gui.sh - minimal zenity front-end for main.sh
+# Put this file next to main.sh and run:  bash gui.sh
+
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+
+DB=""      # database currently in use (shown in the label)
+OUT=""     # output of the last query
+
+run_query() {
+    local query="$1" input=""
+
+    # main.sh forgets the database every time it exits, so select it again first
+    [[ -n $DB ]] && input+="use $DB"$'\n'
+    input+="$query"$'\n'
+
+    # drop database / drop table ask "y/n" inside the scripts -> ask here and feed the answer
+    if [[ ${query,,} == drop* ]]; then
+        if zenity --question --no-markup --title="Confirm" --text="Run this query?"$'\n'"$query"; then
+            input+="y"$'\n'
+        else
+            input+="n"$'\n'
+        fi
+    fi
+    input+="exit"$'\n'
+
+    OUT=$(bash ./main.sh <<< "$input" 2>&1)
+
+    # clean the output: remove the 3-line banner, the prompts, and our own "use <db>" reply
+    OUT=$(printf '%s\n' "$OUT" | tail -n +4 | grep -vx 'Enter SQL command: *')
+    [[ -n $DB ]] && OUT=$(printf '%s\n' "$OUT" | sed 1d)
+    # (a leftover "y"/"n" answer that the script did not need is read as a command)
+    [[ ${query,,} == drop* ]] && OUT=$(printf '%s\n' "$OUT" | sed '${/^Unknown command$/d}')
+
+    # keep the "database in use" label up to date
+    if [[ ${query,,} =~ ^use[[:space:]]+([^[:space:]]+)$ ]]; then
+        if [[ $OUT == *"Connected to"* ]]; then DB="${BASH_REMATCH[1],,}"; else DB=""; fi
+    fi
+    [[ -n $DB && ! -d ./dbms/$DB ]] && DB=""      # e.g. the database was dropped
+
+    [[ -z $OUT ]] && OUT="(no output)"
+}
+
+while true; do
+    # label + text field + Execute button
+    query=$(zenity --entry --no-markup --title="DBMS" --width=500 \
+        --text="Database in use: ${DB:-none}"$'\n'"Enter a query:" \
+        --ok-label="Execute" --cancel-label="Quit") || break
+
+    # trim spaces and remove the trailing semicolon(s)
+    query=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]*;+[[:space:]]*$//' <<< "$query")
+    [[ -z $query ]] && continue
+
+    run_query "$query"
+
+    # output window
+    zenity --text-info --title="Output" --width=600 --height=400 \
+        --ok-label="Back" <<< "$OUT"
+done

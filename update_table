@@ -1,7 +1,10 @@
 #!/usr/bin/bash
 
-declare -a column_indexes
+declare -a column_names
+declare -a column_indices
 declare -a column_values
+declare -a column_pks
+declare -a column_uniques
 declare -i index=0
 
 check_table() {
@@ -15,35 +18,41 @@ check_table() {
 
 check_columns() {
     index=0
-    column_indexes=()
+    column_names=()
+    column_indices=()
     column_values=()
+    column_pks=()
+    column_uniques=()
     IFS=',' read -r -a columns <<< "$1"
 
     int_re='^-?[0-9]+$'
     float_re='^-?[0-9]+(\.[0-9]+)?$'
-    varchar_re='^("[^"]*"|'\''[^'\'']*'\'')$'
+    varchar_re='^("[^":]*"|'\''[^'\':']*'\'')$'
 
     for col in "${columns[@]}"; do
         dv=()
         # Split on the first '=' only so '=' inside varchar strings is preserved
         IFS='=' read -r dv[0] dv[1] <<< "$col"
 
-        # Trim only leading and trailing whitespace (keeps spaces inside varchar values)
+        # Trim leading and trailing whitespace
         dv[0]="${dv[0]#"${dv[0]%%[![:space:]]*}"}"
         dv[0]="${dv[0]%"${dv[0]##*[![:space:]]}"}"
 
         dv[1]="${dv[1]#"${dv[1]%%[![:space:]]*}"}"
         dv[1]="${dv[1]%"${dv[1]##*[![:space:]]}"}"
 
-        # Read both the column index (line number) and data type in one awk pass
-        read -r col_idx data_type < <(awk -F: -v col="${dv[0]}" '$1 == col {print NR, $2; exit}' "$2.meta")
-        column_indexes[$index]="$col_idx"
+        # Read index, data type, and all constraints from <table>.meta
+        local col_idx data_type is_pk is_unique is_notnull
+        IFS=$'\t' read -r col_idx data_type is_pk is_unique is_notnull < <(
+            awk -F: -v col="${dv[0]}" '$1 == col {print NR "\t" $2 "\t" $3 "\t" $4 "\t" $5; exit}' "$2.meta"
+        )
 
-        if [[ -z "${column_indexes[$index]}" ]]; then
+        if [[ -z "$col_idx" ]]; then
             echo "Column ${dv[0]} doesn't exist"
             return 0
         fi
 
+        # Validate data type
         if [[ "$data_type" == "int" && ! "${dv[1]}" =~ $int_re ]] || \
            [[ "$data_type" == "float" && ! "${dv[1]}" =~ $float_re ]] || \
            [[ "$data_type" == "varchar" && ! "${dv[1]}" =~ $varchar_re ]]; then
@@ -51,12 +60,28 @@ check_columns() {
             return 0
         fi
 
-        # Save cleaned values (stripping quotes from varchar) at the matching index
+        # Strip quotes from varchar values
+        local cleaned_val="${dv[1]}"
         if [[ "$data_type" == "varchar" ]]; then
-            column_values[$index]="${dv[1]:1:${#dv[1]}-2}"
-        else
-            column_values[$index]="${dv[1]}"
+            cleaned_val="${dv[1]:1:${#dv[1]}-2}"
         fi
+
+        # Check NOT NULL and PRIMARY KEY (cannot be empty)
+        if [[ "$is_pk" == "pk" && -z "$cleaned_val" ]]; then
+            echo "Error: Primary key '${dv[0]}' cannot be NULL!"
+            return 0
+        fi
+
+        if [[ "$is_notnull" == "not_null" && -z "$cleaned_val" ]]; then
+            echo "Error: Column '${dv[0]}' cannot be NULL!"
+            return 0
+        fi
+
+        column_names[$index]="${dv[0]}"
+        column_indices[$index]="$col_idx"
+        column_values[$index]="$cleaned_val"
+        column_pks[$index]="${is_pk:-none}"
+        column_uniques[$index]="${is_unique:-none}"
 
         ((index++))
     done
@@ -68,8 +93,8 @@ apply_where_update() {
     local where_clause="$1"
     local table="$2"
 
-    # 1. Extract <column> <operator> <value> (2-char operators must come before 1-char)
-    local where_re='^[[:space:]]*([a-z][a-z0-9_]*)[[:space:]]*(<=|>=|<>|<|>|=)[[:space:]]*(.+)$'
+    # 1. Parse <column> <operator> <value>
+    local where_re='^[[:space:]]*([a-z_][a-z0-9_]*)[[:space:]]*(<=|>=|<>|<|>|=)[[:space:]]*(.+)$'
     if [[ ! "$where_clause" =~ $where_re ]]; then
         echo "Syntax Error: Invalid WHERE condition '$where_clause'"
         return 0
@@ -78,11 +103,9 @@ apply_where_update() {
     local w_col="${BASH_REMATCH[1]}"
     local w_op="${BASH_REMATCH[2]}"
     local w_raw_val="${BASH_REMATCH[3]}"
-
-    # Trim trailing whitespace from the target value
     w_raw_val="${w_raw_val%"${w_raw_val##*[![:space:]]}"}"
 
-    # 2. Look up WHERE column index and data type in <table>.meta
+    # 2. Look up WHERE column index and data type
     local w_idx w_type
     read -r w_idx w_type < <(awk -F: -v col="$w_col" '$1 == col {print NR, $2; exit}' "$table.meta")
 
@@ -94,7 +117,7 @@ apply_where_update() {
     # 3. Validate operator and value against column data type
     local int_re='^-?[0-9]+$'
     local float_re='^-?[0-9]+(\.[0-9]+)?$'
-    local varchar_re='^("[^"]*"|'\''[^'\'']*'\'')$'
+    local varchar_re='^("[^":]*"|'\''[^'\':']*'\'')$'
     local w_val="$w_raw_val"
 
     case "$w_type" in
@@ -119,7 +142,6 @@ apply_where_update() {
                 echo "Varchar value for column $w_col must be enclosed in quotes"
                 return 0
             fi
-            # Strip surrounding quotes
             w_val="${w_raw_val:1:${#w_raw_val}-2}"
             ;;
         *)
@@ -128,14 +150,20 @@ apply_where_update() {
             ;;
     esac
 
-    # 4. Serialize SET arrays and update matching rows safely via a temporary file
-    local idx_str val_str updated_count
-    idx_str=$(IFS=','; echo "${column_indexes[*]}")
+    # 4. Serialize SET arrays and validate PRIMARY KEY / UNIQUE constraints in awk
+    local names_str idx_str val_str pks_str uniqs_str updated_count
+    names_str=$(IFS=','; echo "${column_names[*]}")
+    idx_str=$(IFS=','; echo "${column_indices[*]}")
     val_str=$(IFS=$'\x1f'; echo "${column_values[*]}")
+    pks_str=$(IFS=','; echo "${column_pks[*]}")
+    uniqs_str=$(IFS=','; echo "${column_uniques[*]}")
 
     updated_count=$(awk -F: -v OFS=: \
+        -v names="$names_str" \
         -v idxs="$idx_str" \
         -v vals="$val_str" \
+        -v pks="$pks_str" \
+        -v uniqs="$uniqs_str" \
         -v w_idx="$w_idx" \
         -v w_op="$w_op" \
         -v w_val="$w_val" \
@@ -143,11 +171,20 @@ apply_where_update() {
         -v out="$table.tmp" '
     BEGIN {
         n = split(idxs, idx_arr, ",")
+        split(names, name_arr, ",")
         split(vals, val_arr, "\x1f")
-        count = 0
-        printf "" > out
+        split(pks, pk_arr, ",")
+        split(uniqs, uniq_arr, ",")
+        total_rows = 0
+        m_count = 0
     }
     NF > 0 {
+        total_rows++
+        lines[total_rows] = $0
+
+        # Never treat row 1 (header) as a data record
+        if (total_rows == 1) next
+
         matched = 0
         if (w_type == "varchar") {
             if ($w_idx == w_val) matched = 1
@@ -163,17 +200,60 @@ apply_where_update() {
         }
 
         if (matched) {
+            m_count++
+            matched_rows[m_count] = total_rows
+        }
+    }
+    END {
+        # Validate PRIMARY KEY and UNIQUE constraints before writing changes
+        for (i = 1; i <= n; i++) {
+            if ((pk_arr[i] == "pk" || uniq_arr[i] == "unique") && val_arr[i] != "") {
+                # Updating multiple rows with the same unique/pk value creates duplicates
+                if (m_count > 1) {
+                    print "Error: Duplicate value \x27" val_arr[i] "\x27 for unique/primary key column \x27" name_arr[i] "\x27 across multiple rows!"
+                    exit 1
+                }
+
+                # For 1 matched row, check if any OTHER row already holds this value
+                if (m_count == 1) {
+                    target_r = matched_rows[1]
+                    c_idx = idx_arr[i]
+                    for (r = 2; r <= total_rows; r++) {
+                        if (r != target_r) {
+                            split(lines[r], fields, ":")
+                            if (fields[c_idx] == val_arr[i]) {
+                                print "Error: Value \x27" val_arr[i] "\x27 already exists in column \x27" name_arr[i] "\x27!"
+                                exit 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        # Apply updates to all matched rows
+        for (m = 1; m <= m_count; m++) {
+            r = matched_rows[m]
+            $0 = lines[r]
             for (i = 1; i <= n; i++) {
                 $(idx_arr[i]) = val_arr[i]
             }
-            count++
+            lines[r] = $0
         }
-        print $0 > out
-    }
-    END {
+
+        # Write header and all rows to temp file
+        for (r = 1; r <= total_rows; r++) {
+            print lines[r] > out
+        }
         close(out)
-        print count
+        print m_count
     }' "$table")
+
+    if [[ $? -ne 0 ]]; then
+        echo "$updated_count"
+        rm -f "$table.tmp"
+        return 0
+    fi
 
     mv "$table.tmp" "$table"
     echo "$updated_count row(s) updated."
@@ -184,7 +264,7 @@ apply_where_update() {
 update_table() {
     cd "./dbms/$1" > /dev/null || return 0
 
-    ident='[a-z_][a-z0-9_]*'
+    ident='[a-z][a-z0-9_]*'
     val="('[^']*'|\"[^\"]*\"|[^[:space:],]+)"
     assign="${ident}[[:space:]]*=[[:space:]]*${val}"
 

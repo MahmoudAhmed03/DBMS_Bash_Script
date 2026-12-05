@@ -13,7 +13,6 @@ apply_where_delete() {
     local where_clause="$1"
     local table="$2"
 
-    # 1. Extract <column> <operator> <value> (2-char operators must come before 1-char)
     local where_re='^[[:space:]]*([a-z_][a-z0-9_]*)[[:space:]]*(<=|>=|<>|<|>|=)[[:space:]]*(.+)$'
     if [[ ! "$where_clause" =~ $where_re ]]; then
         echo "Syntax Error: Invalid WHERE condition '$where_clause'"
@@ -24,10 +23,8 @@ apply_where_delete() {
     local w_op="${BASH_REMATCH[2]}"
     local w_raw_val="${BASH_REMATCH[3]}"
 
-    # Trim trailing whitespace from the target value
     w_raw_val="${w_raw_val%"${w_raw_val##*[![:space:]]}"}"
 
-    # 2. Look up WHERE column index and data type in <table>.meta
     local w_idx w_type
     read -r w_idx w_type < <(awk -F: -v col="$w_col" '$1 == col {print NR, $2; exit}' "$table.meta")
 
@@ -36,10 +33,9 @@ apply_where_delete() {
         return 0
     fi
 
-    # 3. Validate operator and value against column data type
     local int_re='^-?[0-9]+$'
     local float_re='^-?[0-9]+(\.[0-9]+)?$'
-    local varchar_re='^("[^"]*"|'\''[^'\'']*'\'')$'
+    local varchar_re='^("[^":]*"|'\''[^'\':']*'\'')$'
     local w_val="$w_raw_val"
 
     case "$w_type" in
@@ -64,7 +60,6 @@ apply_where_delete() {
                 echo "Varchar value for column $w_col must be enclosed in quotes"
                 return 0
             fi
-            # Strip surrounding quotes
             w_val="${w_raw_val:1:${#w_raw_val}-2}"
             ;;
         *)
@@ -73,7 +68,6 @@ apply_where_delete() {
             ;;
     esac
 
-    # 4. Write only non-matching rows to a temp file and count deleted rows
     local deleted_count
     deleted_count=$(awk -F: \
         -v w_idx="$w_idx" \
@@ -84,6 +78,10 @@ apply_where_delete() {
     BEGIN {
         count = 0
         printf "" > out
+    }
+    NR == 1 {
+        print $0 > out
+        next
     }
     NF > 0 {
         matched = 0

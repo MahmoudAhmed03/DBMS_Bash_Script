@@ -1,17 +1,17 @@
 #!/usr/bin/bash
 
-source ~/DBMS-Project/connect_database
-source ~/DBMS-Project/drop_database
-source ~/DBMS-Project/create_database
-source ~/DBMS-Project/list_database
-source ~/DBMS-Project/create_table
-source ~/DBMS-Project/select_table
-source ~/DBMS-Project/update_table
-source ~/DBMS-Project/drop_table
-source ~/DBMS-Project/insert_data
-source ~/DBMS-Project/delete
-source ~/DBMS-Project/list_tables
-source ~/DBMS-Project/desc_table
+source ./connect_database
+source ./drop_database
+source ./create_database
+source ./list_database
+source ./create_table
+source ./select_table
+source ./update_table
+source ./drop_table
+source ./insert_data
+source ./delete
+source ./list_tables
+source ./desc_table
 
 main_menu() {
     echo "----------------------------------"

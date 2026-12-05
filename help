@@ -64,6 +64,8 @@ show_help() {
 --------------------------------------------------------------------------------
   help                          Display this help menu.
   exit                          Exit the DBMS program.
+  desc <table_name>             Display the description of the table
+  list tables                   List all avilable tables in the used database
 
   Naming Rules:
     - Database names : lowercase letters, digits, '_', '-' (must start with a-z)
