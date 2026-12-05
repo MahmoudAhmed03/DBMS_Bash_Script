@@ -91,29 +91,29 @@ insert_data() {
     # Validate values datatype
     check_type() {
 
-        local type="$1"
-        local val="$2"
+    local type="$1"
+    local val="$2"
 
-        case "$type" in
+    case "$type" in
 
-            int)
-                [[ "$val" =~ ^[0-9]+$ ]]
-                ;;
+        int)
+            [[ "$val" =~ ^-?[0-9]+$ ]]
+            ;;
 
-            float)
-                [[ "$val" =~ ^[0-9]+(\.[0-9]+)?$ ]]
-                ;;
+        float)
+            [[ "$val" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]
+            ;;
 
-            varchar)
-                [[ -n "$val" ]]
-                ;;
+        varchar)
+            [[ -n "$val" ]]
+            ;;
 
-            *)
-                return 1
-                ;;
+        *)
+            return 1
+            ;;
 
-        esac
-    }
+    esac
+}
 
     # Store validated rows
     new_rows=()
