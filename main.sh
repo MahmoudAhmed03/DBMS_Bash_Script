@@ -12,6 +12,7 @@ source ./insert_data
 source ./delete
 source ./list_tables
 source ./desc_table
+source ./help
 
 main_menu() {
     echo "----------------------------------"
@@ -126,6 +127,11 @@ main_menu() {
                     	describe_table "$using_database" "$cmd"
                 fi
                 ;;
+
+            help)
+                show_help
+                ;;
+                
             exit)
                 break
                 ;;
